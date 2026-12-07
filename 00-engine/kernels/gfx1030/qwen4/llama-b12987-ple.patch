@@ -1,0 +1,49 @@
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -65,6 +65,12 @@
+ 
+ configure_file(llama-version.h.in ${CMAKE_CURRENT_BINARY_DIR}/llama-version.h @ONLY)
+ 
++set(LLAMA_QWEN4_PLE_OBJECT "" CACHE FILEPATH "llm.asm Qwen4 PLE object (Linux x86-64)")
++if (LLAMA_QWEN4_PLE_OBJECT)
++    target_sources(llama PRIVATE "${LLAMA_QWEN4_PLE_OBJECT}")
++    target_compile_definitions(llama PRIVATE LLAMA_QWEN4_PLE_ASM)
++endif()
++
+ target_include_directories(llama PRIVATE . ${CMAKE_CURRENT_BINARY_DIR})
+ target_include_directories(llama PUBLIC ../include)
+ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
+--- a/src/models/qwen4exp.cpp
++++ b/src/models/qwen4exp.cpp
+@@ -5,6 +5,12 @@
+ 
+ #include <algorithm>
+ #include <cinttypes>
++#ifdef LLAMA_QWEN4_PLE_ASM
++#include <cstdlib>
++
++extern "C" void llm_asm_qwen4_ple_rows(const int64_t * ctx, const uint64_t * multipliers,
++                                       const uint32_t * vocab, const uint32_t * offsets, int32_t * rows);
++#endif
+ 
+ // bad metadata must be catchable: GGML_ASSERT aborts the whole process
+ static void qwen4exp_require_nonzero(const llama_model_loader & ml, llm_kv kid, uint32_t value) {
+@@ -1355,6 +1361,18 @@
+             ctx[s] = cut ? eos : t;
+         }
+ 
++#ifdef LLAMA_QWEN4_PLE_ASM
++        if (n_gram == 3 && per_gram == 8) {
++            llm_asm_qwen4_ple_rows(ctx.data(), hparams.ple_layer_multipliers.data(),
++                                   hparams.ple_head_vocab_sizes.data(), hparams.ple_head_offsets.data(),
++                                   idx.data() + i*n_heads);
++            if (i + 1 == n_tokens && std::getenv("LLAMA_QWEN4_PLE_TRACE")) {
++                LLAMA_LOG_INFO("llm.asm qwen4 PLE row hash: %" PRId64 " tokens, %" PRId64 " rows\n",
++                               n_tokens, n_tokens*n_heads);
++            }
++            continue;
++        }
++#endif
+         for (int64_t n = 2; n <= n_gram; ++n) {
+             uint64_t mixed = (uint64_t) ctx[0] * hparams.ple_layer_multipliers[0];
+             for (int64_t j = 1; j < n; ++j) {
