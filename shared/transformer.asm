@@ -267,6 +267,28 @@ global gqa_attn_range
 %endif
 
 ; ----------------------------------------------------------------------------
+%ifdef V620
+; Return the same eleven host pointers used by the CPU forward pass.
+global v620_layer_ptrs
+v620_layer_ptrs:
+    push    rbx
+    push    r12
+    push    r13
+    sub     rsp, 112
+    mov     rax, rdi
+    lea     rbx, [rel g_ctx]
+    LAYER_PTRS
+    mov     rdi, rsi
+    lea     rsi, [rsp + 24]
+    mov     ecx, 11
+    rep movsq
+    add     rsp, 112
+    pop     r13
+    pop     r12
+    pop     rbx
+    ret
+%endif
+
 ; Linux:      int64 model_init(const char *path, uint64 max_seq_override)
 ; Bare-Metal: int64 model_init(const void *base, uint64 size, uint64 max_seq_override)
 ; Returns 0 on success, negative error code on failure.

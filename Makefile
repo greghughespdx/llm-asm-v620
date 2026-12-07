@@ -179,6 +179,32 @@ all: inference $(TEST) os train
 # --- Phase 1 Targets ---
 inference: $(TARGET)
 
+# Linux HIP build of the Qwen3 CLI. Keep its assembler objects apart from the
+# static CPU binary so switching targets never reuses the wrong entry point.
+HIPCC ?= hipcc
+V620_DIR := $(BUILD)/v620
+V620_OBJS := $(patsubst $(BUILD)/%.o,$(V620_DIR)/%.o,$(P1_OBJS))
+
+.PHONY: inference-v620
+inference-v620: $(BUILD)/asm-llm-v620
+
+$(V620_DIR):
+	mkdir -p $@
+
+$(V620_DIR)/%.o: $(SHARED_DIR)/%.asm $(SHARED_DIR)/constants.inc $(SHARED_DIR)/isa.inc | $(V620_DIR)
+	$(NASM) -f elf64 -DFAST_Q8=1 -DAVX1=0 -DV620=1 -I$(SHARED_DIR)/ $< -o $@
+
+$(V620_DIR)/pretok.o: $(SHARED_DIR)/unicode.inc
+
+$(V620_DIR)/main.o: $(P1_DIR)/main.asm $(SHARED_DIR)/constants.inc $(SHARED_DIR)/isa.inc | $(V620_DIR)
+	$(NASM) -f elf64 -DFAST_Q8=1 -DAVX1=0 -DV620=1 -I$(SHARED_DIR)/ $< -o $@
+
+$(V620_DIR)/backend.o: $(P1_DIR)/v620.hip | $(V620_DIR)
+	$(HIPCC) -O3 --offload-arch=gfx1030 -std=c++17 -c $< -o $@
+
+$(BUILD)/asm-llm-v620: $(V620_DIR)/backend.o $(V620_OBJS)
+	$(HIPCC) --offload-arch=gfx1030 -no-pie -Wl,-z,noexecstack $^ -o $@
+
 test-math: $(TEST)
 
 $(BUILD):

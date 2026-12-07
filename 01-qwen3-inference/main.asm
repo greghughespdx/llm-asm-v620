@@ -35,6 +35,11 @@ extern tok_write_stdout
 extern model_init
 extern g_model_err
 extern model_free
+%ifdef V620
+extern v620_init
+%define transformer_forward v620_forward
+%define transformer_prefill v620_prefill
+%endif
 extern transformer_forward
 extern transformer_prefill
 extern g_prefill_batch
@@ -48,12 +53,20 @@ CPU_NEED_ECX equ 0x38001000             ; FMA(12) | OSXSAVE(27) | AVX(28) | F16C
 
 section .text
 
+%ifdef V620
+; Enter via the C runtime so HIP has run its library and kernel initializers.
+global main
+main:
+    mov     r12d, edi
+    mov     r13, rsi
+%else
 global _start
 
 _start:
     ; Linux x86-64 initial stack: [rsp] = argc, [rsp+8] = argv[0], ...
     mov     r12, [rsp]                  ; argc
     lea     r13, [rsp + 8]              ; argv
+%endif
     and     rsp, -16                    ; 16-byte align stack for all calls
 
     ; Require the build's instruction sets with YMM state enabled by the OS
@@ -356,6 +369,15 @@ _start:
     test    rax, rax
     js      .err_model
 
+%ifdef V620
+    mov     rdi, [rel g_ctx + CTX_MMAP_BASE]
+    mov     rsi, [rel g_ctx + CTX_MMAP_SIZE]
+    mov     rdx, [rel g_ctx + CTX_MAX_SEQ]
+    mov     rcx, [rel g_ctx + CTX_BUF_LOGITS]
+    mov     r8,  [rel g_ctx + CTX_BUF_INV_FREQ]
+    call    v620_init
+    mov     qword [rel opt_threads], 1
+%endif
     ; Start thread pool
     mov     rdi, [rel opt_threads]
     call    tp_init
